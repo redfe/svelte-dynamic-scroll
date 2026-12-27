@@ -1,143 +1,47 @@
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![CI](https://github.com/redfe/svelte-dynamic-scroll/actions/workflows/ci.yml/badge.svg)](https://github.com/redfe/svelte-dynamic-scroll/actions/workflows/ci.yml)
-[![npm version](https://badge.fury.io/js/svelte-dynamic-scroll.svg)](https://badge.fury.io/js/svelte-dynamic-scroll)
+# svelte-dynamic-scroll · Svelte 5 版
 
-# Svelte Dynamic Scroll
+Svelte 5.63.0、TypeScript、Vite で実装した双方向スクロールコンポーネント。リポジトリ直下でデモとライブラリを開発できます。Svelte 4 版からの移行には利用側の変更が必要です。
 
-A simple Dynamic Scroll Component for Svelte.
+## 起動・検証
 
-## Installation
+Node.js 22.20.0 と npm 11 で確認。npm ci のあとに npm run dev でデモを起動。npm run check で型検査、npm test で Chrome による Playwright テスト、npm run build で demo と配布用 dist を生成する。Chrome がない場合は npx playwright install chrome でインストールできる。
 
-```
-$ npm i -D svelte-dynamic-scroll
+## 使用例
 
-or
+このプロジェクトの src 内から利用する例。パッケージを利用する場合は import 元を svelte-dynamic-scroll に変更。
 
-$ yarn add -D svelte-dynamic-scroll
-```
-
-## Usage
-
-```svelte
-<script>
-	import { DynamicScroll } from 'svelte-dynamic-scroll';
-
-	/**
-	 * @param {number} lastValue
-	 */
-	function nextChunk(lastValue) {
-		const _last = lastValue ?? -1;
-		let array = [];
-		for (let i = 0; i < 10; i++) {
-			array.push(_last + (i + 1));
-		}
-		return array;
-	}
+~~~svelte
+<script lang="ts">
+  import { DynamicScroll } from './lib';
+  const nextChunk = (last = -1) =>
+    Array.from({ length: 20 }, (_, i) => last + i + 1);
 </script>
 
-<div class="app">
-	<h2>Infinite Scroll</h2>
-	<div class="container">
-		<DynamicScroll {nextChunk} let:index let:value>
-			<div>{value}:({index})</div>
-			<div slot="loading">loading...</div>
-		</DynamicScroll>
-	</div>
+<div style="height: 400px">
+  <DynamicScroll {nextChunk}>
+    {#snippet children({ value, index })}
+      <p>{index} — {value}</p>
+    {/snippet}
+    {#snippet loading()}読み込み中…{/snippet}
+    {#snippet failure(reason, retry)}
+      <button onclick={retry}>再試行</button>
+    {/snippet}
+  </DynamicScroll>
 </div>
+~~~
 
-<style>
-	:global(body) {
-		margin: 0;
-	}
-	.app {
-		height: 100vh;
-	}
-	h2 {
-		height: 50px;
-		margin: 0;
-		padding: 10px;
-		box-sizing: border-box;
-	}
-	.container {
-		/* It is important to specify height */
-		height: calc(100% - 50px);
-	}
-</style>
-```
+## 移行と制約
 
-## Demo
+- Svelte 4 の let:value、let:index と slot="loading" は上のスニペットに移行。読み込み表示はリストに挿入せず重ねて表示。
+- nextChunk は末尾、previousChunk は先頭の値を受け取る。初回の空リストでは undefined。表示順の配列または Promise を返す。空配列はその方向の終端。データ元を切り替えるときは list を空にして #key で再生成する。
+- 各項目は一意な id または値が必要。別のキーを使う場合は getKey を渡す。index は保持範囲内の番号。
+- axis は y または x。親の高さを指定する。横では各項目の幅も指定する。bind:list と bind:scrollPosition に対応。scrollPosition は初期位置とスクロール結果の通知用。
+- bufferSize の既定は無制限。双方向時のみ反対側を破棄する。画面内の件数と1回の取得件数の合計より大きくする。固定件数の DOM を再利用する仮想スクロールではない。
+- triggerRangeRatio は表示領域に対する端の判定割合（既定 0.65）。maxRetryCountOnPreLoad は初期充填の追加回数（既定 20）。onScrollCallback はスクロールイベントを受け取る。
+- デモのデータはローカル生成。旧 Storybook と SvelteKit の個別サンプルは Vite デモに置き換えた。
 
-https://redfe.github.io/svelte-dynamic-scroll
+## 先読み
 
-## Properties
+prefetch は既定で true。初期表示後、前後各1ページを並行取得する。取得中に追加位置まで進んだ場合も同じリクエストを使う。残りが表示領域の65%以下になると、進行方向のページをリストに反映し、さらに次のページを取得する。反対側を破棄すると古い先読みも無効になる。失敗はその方向のページを使うときに通知する。
 
-| Property               | Type                                      | Default   | Description                                                                                                                                         |
-| ---------------------- | ----------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| previousChunk          | (lastValue:T=) => T[] &#124; Promise<T[]> | undefined | Function to be called when the scroll reaches the top of the container.                                                                             |
-| nextChunk              | (lastValue:T=) => T[] &#124; Promise<T[]> | undefined | Function to be called when the scroll reaches the bottom of the container.                                                                          |
-| bufferSize             | number                                    | -1        | Number of elements to be rendered before and after the visible area.                                                                                |
-| triggerRangeRatio      | number                                    | 0.1       | The ratio of the visible area to trigger the previousChunk or nextChunk function.                                                                   |
-| maxRetryCountOnPreLoad | number                                    | 20        | Maximum number of retries when the previousChunk or nextChunk function returns null.                                                                |
-| onScrollCallback       | (event:UIEvent) => void                   | undefined | Callback function to be invoked when the scroll event occurs.                                                                                       |
-| axis                   | string                                    | 'y'       | Scroll axis. 'x' or 'y'                                                                                                                             |
-| list                   | T[]                                       | []        | the list of elements to be rendered. It should have the same type as the return value of the `previousChunk` function and the `nextChunk` function. |
-| scrollPosition         | number                                    | undefined | Scroll position.                                                                                                                                    |
-
-`T` is the type of the return value of the `previousChunk` function and the `nextChunk` function.
-
-## Slots
-
-| Name      | Description                          |
-| --------- | ------------------------------------ |
-| (default) | Slot for rendering elements.         |
-| loading   | Slot for rendering loading elements. |
-
-## Default slot Properties
-
-| Property | Type   | Description                                                                                                                                         |
-| -------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| index    | number | Index of the element to be rendered.                                                                                                                |
-| value    | T      | Value of the element to be rendered. It should have the same type as the return value of the `previousChunk` function and the `nextChunk` function. |
-
-`T` is the type of the return value of the `previousChunk` function and the `nextChunk` function.
-
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
-
-```bash
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
-```
-
-Everything inside `src/lib` is part of your library, everything inside `src/routes` can be used as a showcase or preview app.
-
-## Building
-
-To build your library:
-
-```bash
-npm run package
-```
-
-To create a production version of your showcase app:
-
-```bash
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://kit.svelte.dev/docs/adapters) for your target environment.
-
-## Publishing
-
-Go into the `package.json` and give your package the desired name through the `"name"` option. Also consider adding a `"license"` field and point it to a `LICENSE` file which you can create from a template (one popular option is the [MIT license](https://opensource.org/license/mit/)).
-
-To publish your library to [npm](https://www.npmjs.com):
-
-```bash
-npm publish
-```
+bufferSize は表示リストの上限。先読み分は別に保持する。デモでは最大48件に加え、前後それぞれ最大12件。不要な通信を避けたい場合は prefetch={false} を指定する。従来の判定距離に戻す場合は triggerRangeRatio={0.1} も指定する。

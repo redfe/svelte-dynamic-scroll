@@ -1,17 +1,6 @@
-.DS_Store
 node_modules
-/build
-/.svelte-kit
-/package
-.env
-.env.*
-!.env.example
-playwright-report
-
-# Ignore files for PNPM, NPM and YARN
-pnpm-lock.yaml
+demo
+dist
+.svelte-kit
+test-results
 package-lock.json
-yarn.lock
-storybook-static
-
-z_for_testing

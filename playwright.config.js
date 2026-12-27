@@ -1,11 +1,8 @@
-/** @type {import('@playwright/test').PlaywrightTestConfig} */
-const config = {
-	webServer: {
-		command: 'npm run build && npm run preview',
-		port: 4173
-	},
-	testDir: 'tests',
-	testMatch: /(.+\.)?(test|spec)\.[jt]s/
+export default {
+  use: { channel: "chrome", baseURL: "http://127.0.0.1:4391" },
+  webServer: {
+    command: "npm run dev -- --host 127.0.0.1 --port 4391 --strictPort",
+    url: "http://127.0.0.1:4391",
+  },
+  testDir: "tests",
 };
-
-export default config;
