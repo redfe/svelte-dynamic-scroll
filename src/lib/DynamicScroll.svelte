@@ -1,281 +1,237 @@
-<script>
-	import { tick, onMount } from 'svelte';
-
-	/**
-	 * @template T
-	 */
-
-	/**
-	 * @typedef {import('./DynamicScroll.svelte.d.ts').ChunkExtractor<T>} ChunkExtractor
-	 */
-
-	/**
-	 * @type {ChunkExtractor}
-	 */
-	export let previousChunk = undefined;
-
-	/**
-	 * @type {ChunkExtractor}
-	 */
-	export let nextChunk = undefined;
-
-	// スマホだと描画に難あり
-	/**
-	 * @type {number}
-	 */
-	export let bufferSize = -1;
-
-	/**
-	 * @type {number}
-	 */
-	export let triggerRangeRatio = 0.1;
-
-	/**
-	 * @type {number}
-	 */
-	export let maxRetryCountOnPreLoad = 20;
-
-	/**
-	 * @type {(event:UIEvent)=>void}
-	 */
-	export let onScrollCallback = undefined;
-
-	/**
-	 * @type {'x'|'y'} axis
-	 */
-	export let axis = 'y';
-
-	const itemClassName = '_ds_item_' + Math.random().toString(32).substring(2);
-
-	/**
-	 * @type {T[]=}
-	 */
-	export let list = [];
-
-	/**
-	 * @type {number=}
-	 */
-	export let scrollPosition = undefined;
-
-	/**
-	 * @type {HTMLUListElement}
-	 */
-	let container;
-
-	/**
-	 * @type {boolean}
-	 */
-	let isLoading = false;
-
-	/**
-	 * @type {boolean}
-	 */
-	let isPrevious = false;
-
-	$: isY = axis === 'y';
-
-	function getScrollSize() {
-		if (!container) return 0;
-		return isY ? container.scrollHeight : container.scrollWidth;
-	}
-
-	function getClientSize() {
-		if (!container) return 0;
-		return isY ? container.clientHeight : container.clientWidth;
-	}
-
-	function getScrollPosition() {
-		if (!container) return 0;
-		return isY ? container.scrollTop : container.scrollLeft;
-	}
-
-	function getTriggerRange() {
-		if (!container) return 0;
-		return getClientSize() * triggerRangeRatio;
-	}
-
-	/**
-	 * @param {number} scrollPosition
-	 */
-	function scrollTo(scrollPosition) {
-		if (!container) return;
-		if (isY) {
-			container.scrollTo(0, scrollPosition);
-		} else {
-			container.scrollTo(scrollPosition, 0);
-		}
-	}
-
-	async function loadPrevious() {
-		if (!previousChunk) return;
-		if (!container) return;
-		const beforeScrollSize = getScrollSize();
-		const beforeScrollPosition = getScrollPosition();
-		const prev = await previousChunk(list.length === 0 ? undefined : list[0]);
-		if (prev.length === 0) return;
-		list = [...prev, ...list];
-		await tick();
-		const scrollValue = getScrollSize() - beforeScrollSize - beforeScrollPosition;
-		scrollTo(scrollValue);
-	}
-
-	async function loadNext() {
-		if (!nextChunk) return;
-		if (!container) return;
-		const next = await nextChunk(list.length === 0 ? undefined : list[list.length - 1]);
-		if (next.length === 0) return;
-		list = [...list, ...next];
-		await tick();
-	}
-
-	async function waitForRendered() {
-		const MAX_RETRY_COUNT = 10;
-		let retryCount = 0;
-		const check = async (resolve) => {
-			if (
-				container.querySelectorAll(`.${itemClassName}`).length === list.length ||
-				MAX_RETRY_COUNT <= retryCount
-			) {
-				resolve();
-				return;
-			}
-			retryCount++;
-			setTimeout(() => check(resolve), 100);
-		};
-		await new Promise((resolve) => check(resolve));
-	}
-
-	/**
-	 * @param {boolean} isKeepPrevious
-	 */
-	async function downSize(isKeepPrevious) {
-		if (!container) return;
-		if (bufferSize < 0) return;
-		if (list.length <= bufferSize) return;
-		// previousChunk と nextChunk のどちらかがない場合は戻ることができないので downSize しない
-		if (!previousChunk || !nextChunk) return;
-		// for memory saving
-		const beforeScrollPosition = getScrollPosition();
-		const beforeScrollSize = getScrollSize();
-		if (isKeepPrevious) {
-			list = list.slice(0, bufferSize);
-			await tick();
-			scrollTo(beforeScrollPosition);
-		} else {
-			const sub = Math.max(0, list.length - bufferSize);
-			list = list.slice(sub);
-			await tick();
-			// ブラウザによる描画の遅延を考慮して、描画が終わるまで待つ
-			await waitForRendered();
-			scrollTo(beforeScrollPosition - (beforeScrollSize - getScrollSize()));
-		}
-	}
-
-	async function handleOnScroll(event) {
-		await load();
-		scrollPosition = getScrollPosition();
-		if (onScrollCallback) await onScrollCallback(event);
-	}
-
-	function addScrollEventListener() {
-		if (!container) return;
-		container.addEventListener('scroll', handleOnScroll);
-	}
-
-	function removeScrollEventListener() {
-		if (!container) return;
-		container.removeEventListener('scroll', handleOnScroll);
-	}
-
-	async function executeLoad(loadFunc) {
-		isLoading = true;
-		removeScrollEventListener();
-		try {
-			await loadFunc();
-		} finally {
-			isLoading = false;
-			addScrollEventListener();
-		}
-	}
-
-	async function load() {
-		if (!container) return;
-		if (isLoading) return;
-		if (!!previousChunk && getScrollPosition() <= getTriggerRange()) {
-			isPrevious = true;
-			await executeLoad(async () => {
-				await loadPrevious();
-				await downSize(true);
-			});
-		} else if (
-			!!nextChunk &&
-			getScrollPosition() >= getScrollSize() - getClientSize() - getTriggerRange()
-		) {
-			isPrevious = false;
-			await executeLoad(async () => {
-				await loadNext();
-				await downSize(false);
-			});
-		}
-	}
-
-	async function executePreLoad(loadFunc) {
-		// 画面いっぱいに表示するまでロードする
-		let loadCount = 0;
-		while (loadCount === 0 || getScrollSize() <= getClientSize()) {
-			loadCount++;
-			await loadFunc();
-			await tick();
-			if (list.length === 0) return;
-			if (maxRetryCountOnPreLoad < loadCount) {
-				break;
-			}
-		}
-	}
-
-	async function preLoad() {
-		if (!container) return;
-		await executePreLoad(loadNext);
-		await tick();
-		await executePreLoad(loadPrevious);
-		await tick();
-		await downSize(true);
-	}
-
-	onMount(async () => {
-		await preLoad();
-		if (scrollPosition !== undefined) scrollTo(scrollPosition);
-		addScrollEventListener();
-	});
+<script lang="ts" generics="T">
+  import { onMount, tick, type Snippet } from "svelte";
+  import type { ChunkExtractor } from "./index.js";
+  type Props = {
+    nextChunk?: ChunkExtractor<T>;
+    previousChunk?: ChunkExtractor<T>;
+    axis?: "x" | "y";
+    bufferSize?: number;
+    prefetch?: boolean;
+    triggerRangeRatio?: number;
+    maxRetryCountOnPreLoad?: number;
+    list?: T[];
+    scrollPosition?: number;
+    onScrollCallback?: (event: UIEvent) => void;
+    children: Snippet<[{ value: T; index: number }]>;
+    loading?: Snippet;
+    failure?: Snippet<[unknown, () => void]>;
+    label?: string;
+    getKey?: (value: T) => unknown;
+  };
+  let {
+    nextChunk,
+    previousChunk,
+    axis = "y",
+    bufferSize = -1,
+    prefetch = true,
+    triggerRangeRatio = 0.65,
+    maxRetryCountOnPreLoad = 20,
+    list = $bindable([]),
+    scrollPosition = $bindable(),
+    onScrollCallback,
+    children,
+    loading,
+    failure,
+    label = "Items",
+    getKey = (value: T) => (value as { id?: unknown } | null)?.id ?? value,
+  }: Props = $props();
+  let el: HTMLUListElement;
+  let horizontal = $derived(axis === "x");
+  let busy = $state(false);
+  let error = $state.raw<{ reason: unknown; prev: boolean } | null>(null);
+  let stopped = false,
+    ready = false,
+    start = false,
+    end = false;
+  const position = () => (horizontal ? el.scrollLeft : el.scrollTop);
+  const viewport = () => (horizontal ? el.clientWidth : el.clientHeight);
+  const extent = () => (horizontal ? el.scrollWidth : el.scrollHeight);
+  function move(to: number) {
+    if (horizontal) el.scrollLeft = to;
+    else el.scrollTop = to;
+    scrollPosition = position();
+  }
+  function offset(i: number) {
+    const rect = el.children[i]?.getBoundingClientRect();
+    return rect ? (horizontal ? rect.left : rect.top) : 0;
+  }
+  // Cache one page per edge. A foreground request can join a pending read.
+  type Pending = {
+    edge: T | undefined;
+    source: ChunkExtractor<T>;
+    result: Promise<T[]>;
+  };
+  const pending = new Map<boolean, Pending>();
+  function warm(prev: boolean) {
+    const source = prev ? previousChunk : nextChunk;
+    if (
+      !prefetch ||
+      !source ||
+      stopped ||
+      !ready ||
+      error ||
+      !list.length ||
+      (prev ? start : end)
+    )
+      return;
+    const edge = prev ? list[0] : list.at(-1);
+    const saved = pending.get(prev);
+    if (saved?.source === source && Object.is(saved.edge, edge)) return;
+    const result = Promise.resolve().then(() => source(edge));
+    // Report failures only when that direction is requested.
+    void result.catch(() => {});
+    pending.set(prev, { edge, source, result });
+  }
+  async function load(prev: boolean) {
+    const fetchPage = prev ? previousChunk : nextChunk;
+    if (!fetchPage || busy || stopped || (prev ? start : end)) return false;
+    busy = true;
+    try {
+      const snapshot = list;
+      const edge = prev ? list[0] : list.at(-1);
+      const saved = pending.get(prev);
+      pending.delete(prev);
+      const hit =
+        prefetch && saved?.source === fetchPage && Object.is(saved.edge, edge);
+      const page = await (hit ? saved.result : fetchPage(edge));
+      if (stopped || snapshot !== list) return false;
+      if (!page.length) {
+        if (prev) start = true;
+        else end = true;
+        return false;
+      }
+      // Track a retained row across both insertion and eviction, including variable sizes.
+      const merged = prev ? [...page, ...list] : [...list, ...page];
+      const limit =
+        previousChunk && nextChunk && bufferSize > 0
+          ? Math.floor(bufferSize)
+          : Infinity;
+      const drop = Math.max(0, merged.length - limit);
+      const oldIndex = prev ? 0 : drop;
+      const keep = oldIndex < list.length && (!prev || page.length < limit);
+      const before = offset(oldIndex);
+      if (drop) {
+        pending.delete(!prev);
+        if (prev) end = false;
+        else start = false;
+      }
+      list = prev ? merged.slice(0, limit) : merged.slice(drop);
+      await tick();
+      if (stopped) return false;
+      if (keep) move(position() + offset(prev ? page.length : 0) - before);
+      else move(prev ? extent() : 0);
+      warm(prev);
+      return true;
+    } catch (reason) {
+      if (!stopped) error = { reason, prev };
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+  async function preload() {
+    ready = false;
+    for (const prev of [false, true]) {
+      for (let i = 0; i <= maxRetryCountOnPreLoad; i++) {
+        if (stopped || error) return;
+        if (!(await load(prev)) || stopped || extent() > viewport()) break;
+      }
+    }
+    ready = true;
+    warm(false);
+    warm(true);
+  }
+  function retry() {
+    if (!error) return;
+    const prev = error.prev;
+    error = null;
+    if (ready) void load(prev);
+    else void preload();
+  }
+  function scroll(event: Event) {
+    if (!ready) return;
+    const at = position(),
+      delta = at - (scrollPosition ?? 0);
+    scrollPosition = at;
+    onScrollCallback?.(event as UIEvent);
+    if (busy || error) return;
+    if (delta) warm(delta < 0);
+    const range = viewport() * triggerRangeRatio;
+    if (delta < 0 && at <= range) void load(true);
+    if (delta > 0 && extent() - viewport() - at <= range) void load(false);
+  }
+  onMount(() => {
+    const initial = scrollPosition;
+    void preload().then(() => {
+      if (!stopped) move(initial ?? position());
+    });
+    const resize = new ResizeObserver(() => {
+      if (ready && !busy && !error && extent() <= viewport()) void preload();
+    });
+    resize.observe(el);
+    return () => {
+      stopped = true;
+      pending.clear();
+      resize.disconnect();
+    };
+  });
 </script>
 
-<ul
-	class="container"
-	style:overflow={isY ? 'hidden scroll' : 'scroll hidden'}
-	style:display={isY ? 'block' : 'flex'}
-	role="listbox"
-	bind:this={container}
->
-	{#if isLoading && isPrevious}<li><slot name="loading" /></li>{/if}
-	{#each list as value, index (value['id'] ?? value)}
-		<li class={itemClassName}><slot {index} {value} /></li>
-	{/each}
-	{#if isLoading && !isPrevious}<li><slot name="loading" /></li>{/if}
-</ul>
+<div class="frame">
+  <ul
+    bind:this={el}
+    class={{ horizontal }}
+    onscroll={scroll}
+    aria-label={label}
+    aria-busy={busy}
+  >
+    {#each list as value, index (getKey(value))}
+      <li>{@render children({ value, index })}</li>
+    {/each}
+  </ul>
+  {#if busy && loading}<div class="status" role="status">
+      {@render loading()}
+    </div>{/if}
+  {#if error}
+    <div class="status" role="alert">
+      {#if failure}{@render failure(error.reason, retry)}{:else}<button
+          onclick={retry}
+        >
+          Retry
+        </button>{/if}
+    </div>
+  {/if}
+</div>
 
 <style>
-	.container {
-		width: 100%;
-		height: 100%;
-		box-sizing: border-box;
-		/* for mobile phone */
-		overscroll-behavior: none;
-	}
-	ul {
-		padding: 0;
-		margin: 0;
-	}
-	li {
-		list-style: none;
-	}
+  .frame {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+  ul {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow: hidden auto;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+  }
+  .horizontal {
+    display: flex;
+    overflow: auto hidden;
+  }
+  li {
+    flex: none;
+    display: flow-root;
+  }
+  .status {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
 </style>
